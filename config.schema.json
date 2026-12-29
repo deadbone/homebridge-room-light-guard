@@ -54,7 +54,7 @@
             },
             "relatedRoomIds": {
               "title": "Related room IDs",
-              "description": "Required for related presence. Use the IDs of other rooms configured here (e.g. cuisine), not their display names.",
+              "description": "Leave this list empty for Local vacancy and delay. For the other strategy, add one room ID per entry (e.g. cuisine). Shutoff requires presence in at least one of those rooms during this vacancy.",
               "type": "array",
               "uniqueItems": true,
               "default": [],
