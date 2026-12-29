@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Explain the room ID format in the settings form and configuration errors. Clarify that the accessory display name does not select a room in Apple Home.
+
 ## 2026-12-29 — Trusted publishing
 
 - Allow time for npm to process uploads before checking the channel and archive integrity. The GitHub release is created after both checks pass.

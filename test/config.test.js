@@ -57,6 +57,25 @@ test('the UI schema and the four-room sample use the registered platform and run
   );
 });
 
+test('room IDs use lowercase letters while accessory names can use capitals', () => {
+  const schema = JSON.parse(
+    readFileSync(new URL('../config.schema.json', import.meta.url), 'utf8'),
+  );
+  const fields = schema.schema.properties.rooms.items.properties;
+  const kitchen = { id: 'cuisine', name: 'Cuisine' };
+  for (const field of [fields.id, fields.relatedRoomIds.items]) {
+    const pattern = new RegExp(field.pattern);
+    assert.match(kitchen.id, pattern);
+    assert.doesNotMatch('CuisineID', pattern);
+    assert.match(field.validationMessages.pattern, /lowercase/);
+  }
+  assert.equal(parseConfig({ rooms: [kitchen] }).rooms[0].name, 'Cuisine');
+  assert.throws(() => parseConfig({ rooms: [{ ...kitchen, id: 'CuisineID' }] }), {
+    name: ConfigError.name,
+    message: /rooms\[0\]\.id.*lowercase.*cuisine-2/,
+  });
+});
+
 const invalid = [
   [{ debug: 'true' }, /debug.*boolean/],
   [{ rooms: null }, /rooms.*array/],

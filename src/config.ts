@@ -71,7 +71,10 @@ function readInteger(value: unknown, fallback: number, min: number, max: number,
 
 function readId(value: unknown, path: string): string {
   if (typeof value !== 'string' || !ROOM_ID.test(value)) {
-    throw new ConfigError(path, 'expected a lowercase ID such as living-room');
+    throw new ConfigError(
+      path,
+      'use 1 to 64 characters starting with a lowercase letter (a-z) or digit (0-9). Hyphens and underscores are allowed after the first character. Example: cuisine-2.',
+    );
   }
   return value;
 }

@@ -26,13 +26,20 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "title": "Stable room ID",
-              "description": "Use lowercase letters, numbers, hyphens or underscores. Keep this ID when renaming a room.",
+              "title": "Room ID (lowercase, e.g. cuisine)",
+              "description": "Choose a unique ID and keep it when renaming the accessory. Changing the ID creates a new accessory.",
+              "placeholder": "cuisine",
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+              "validationMessages": {
+                "required": "Enter a unique room ID, such as cuisine.",
+                "pattern": "Use 1 to 64 characters. Start with a lowercase letter (a-z) or digit (0-9). After that, hyphens and underscores are also allowed. Example: cuisine-2."
+              }
             },
             "name": {
-              "title": "Room name",
+              "title": "Accessory display name",
+              "description": "This names the accessory and its controls. It can differ from the room name in Apple Home. Assign the accessory to a room in the Home app.",
+              "placeholder": "Cuisine",
               "type": "string",
               "minLength": 1
             },
@@ -47,11 +54,17 @@
             },
             "relatedRoomIds": {
               "title": "Related room IDs",
-              "description": "Required by the related-presence strategy. Enter IDs of other rooms defined here.",
+              "description": "Required for related presence. Use the IDs of other rooms configured here (e.g. cuisine), not their display names.",
               "type": "array",
               "uniqueItems": true,
               "default": [],
-              "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "validationMessages": {
+                  "pattern": "Copy the lowercase room ID from another room configured here, e.g. cuisine."
+                }
+              }
             },
             "absenceDelaySeconds": {
               "title": "Absence delay (seconds)",

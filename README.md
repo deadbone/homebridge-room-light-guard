@@ -30,10 +30,12 @@ Open the plugin's **Settings** in Homebridge UI, add the rooms, save, and restar
 
 In `config.json`, place the platform block in `platforms`. `debug` enables detailed decisions in the Homebridge log. The `rooms` array is editable in Homebridge UI.
 
+For example, enter `cuisine` as the **Room ID** and `Cuisine` as the **Accessory display name**. Uppercase letters in an ID such as `CuisineID` cause a validation error. The display name gives you controls such as **Cuisine Occupancy Input**. It can differ from the room name in Apple Home. Assign the accessory to a room in the Home app. Matching names do not link sensors or lights automatically.
+
 | Room setting              | Default       | Behavior                                                                                                                                                                        |
 | ------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`                      | Required      | Unique, stable ID. Use up to 64 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit.                                                       |
-| `name`                    | Required      | Display name in Homebridge and HomeKit.                                                                                                                                         |
+| `name`                    | Required      | Display name for the accessory and its controls. It does not select a room in Apple Home.                                                                                       |
 | `strategy`                | `independent` | `independent` uses the room's own vacancy and delay. `related-presence` also requires presence reported in at least one related room.                                           |
 | `relatedRoomIds`          | `[]`          | Existing room IDs, excluding this room. Required for `related-presence`.                                                                                                        |
 | `absenceDelaySeconds`     | `120`         | Full delay after the vacancy has passed debounce.                                                                                                                               |
