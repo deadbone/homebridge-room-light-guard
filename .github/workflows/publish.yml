@@ -106,7 +106,8 @@ jobs:
             cat "$RUNNER_TEMP/view-error"
             exit 1
           fi
-          for delay in 0 3 6 12 24; do
+          # npm can accept an upload before the version and dist-tag are readable.
+          for delay in 0 3 6 12 24 30 30 30 30 30 30 30 30 30; do
             sleep "$delay"
             if [[ "$(npm view "$name@$CHANNEL" version --prefer-online)" == "$VERSION" ]] &&
                [[ "$(npm view "$package" dist.integrity --prefer-online)" == "$integrity" ]]; then

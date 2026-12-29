@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-29 — Trusted publishing
+
+- Allow time for npm to process uploads before checking the channel and archive integrity. The GitHub release is created after both checks pass.
+
 ## 2026-12-29 — Public beta
 
 - Package the Room Light Guard icon and verify the npm archive before publication.
