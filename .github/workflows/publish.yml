@@ -1,0 +1,135 @@
+name: Publish to npm
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact beta version (X.Y.Z-beta.N)'
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish
+  queue: max
+
+jobs:
+  validate:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+        github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - run: npm install --global npm@11
+      - run: npm ci --engine-strict
+
+      - name: Select version and npm channel
+        id: release
+        env:
+          REQUESTED: ${{ inputs.version }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          number='(0|[1-9][0-9]*)'
+          stable="${number}\.${number}\.${number}"
+          channel=beta
+          case "$GITHUB_EVENT_NAME" in
+            push)
+              [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag does not match manifest"; exit 1; }
+              if [[ "$version" =~ ^${stable}$ ]]; then
+                channel=latest
+              elif ! [[ "$version" =~ ^${stable}-beta\.${number}$ ]]; then
+                echo "Unsupported release tag"
+                exit 1
+              fi
+              ;;
+            workflow_dispatch)
+              [[ "$REQUESTED" =~ ^${stable}-beta\.${number}$ ]] || { echo "Expected X.Y.Z-beta.N"; exit 1; }
+              version="$REQUESTED"
+              ;;
+            pull_request)
+              base=$(node -e 'const [v,pre]=require("./package.json").version.split("-"); const parts=v.split(".").map(Number); if(!pre) parts[2]++; console.log(parts.join("."))')
+              version="$base-beta.pr.$PR.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+              ;;
+            *) exit 1 ;;
+          esac
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            npm version --allow-same-version --no-git-tag-version "$version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - run: npm run validate
+      - run: npm run verify:pack -- "$RUNNER_TEMP/room-light-guard.tgz"
+
+      - name: Publish verified archive and check registry
+        env:
+          CHANNEL: ${{ steps.release.outputs.channel }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          name=homebridge-room-light-guard
+          package="$name@$VERSION"
+          archive="$RUNNER_TEMP/room-light-guard.tgz"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+          if existing=$(npm view "$package" dist.integrity --prefer-online 2>"$RUNNER_TEMP/view-error"); then
+            [[ "$existing" == "$integrity" ]] || { echo 'This version already has a different archive'; exit 1; }
+          elif grep -q 'E404' "$RUNNER_TEMP/view-error"; then
+            npm publish "$archive" --tag "$CHANNEL" --access public --provenance
+          else
+            cat "$RUNNER_TEMP/view-error"
+            exit 1
+          fi
+          for delay in 0 3 6 12 24; do
+            sleep "$delay"
+            if [[ "$(npm view "$name@$CHANNEL" version --prefer-online)" == "$VERSION" ]] &&
+               [[ "$(npm view "$package" dist.integrity --prefer-online)" == "$integrity" ]]; then
+              exit 0
+            fi
+          done
+          echo "Registry version or integrity does not match"
+          exit 1
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          CHANNEL: ${{ steps.release.outputs.channel }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          options=(--target "$COMMIT" --title "$tag" --generate-notes)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then options+=(--verify-tag); fi
+          if [[ "$CHANNEL" == beta ]]; then
+            options+=(--prerelease --latest=false)
+          else
+            options+=(--latest)
+          fi
+          gh release create "$tag" "${options[@]}"

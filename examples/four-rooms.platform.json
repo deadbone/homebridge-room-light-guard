@@ -1,0 +1,36 @@
+{
+  "platform": "RoomLightGuard",
+  "name": "Room Light Guard",
+  "debug": false,
+  "rooms": [
+    {
+      "id": "living-room",
+      "name": "Salon",
+      "strategy": "independent",
+      "absenceDelaySeconds": 180,
+      "priority": 20
+    },
+    {
+      "id": "kitchen",
+      "name": "Cuisine",
+      "strategy": "related-presence",
+      "relatedRoomIds": ["living-room", "office"],
+      "absenceDelaySeconds": 90,
+      "priority": 10
+    },
+    {
+      "id": "bedroom",
+      "name": "Chambre",
+      "strategy": "independent",
+      "absenceDelaySeconds": 300,
+      "manualOverrideSeconds": 3600
+    },
+    {
+      "id": "office",
+      "name": "Bureau",
+      "strategy": "independent",
+      "absenceDelaySeconds": 240,
+      "manualOverrideSeconds": 1800
+    }
+  ]
+}

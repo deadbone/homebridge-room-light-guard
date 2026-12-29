@@ -1,0 +1,111 @@
+{
+  "pluginAlias": "RoomLightGuard",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Report native sensor presence to each room's Occupancy Input (ON for presence, OFF for absence). Trigger lighting shutoff only from Lighting Permission turning ON.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Platform name",
+        "type": "string",
+        "default": "Room Light Guard"
+      },
+      "debug": {
+        "title": "Detailed logs",
+        "type": "boolean",
+        "default": false
+      },
+      "rooms": {
+        "title": "Rooms",
+        "type": "array",
+        "default": [],
+        "items": {
+          "type": "object",
+          "required": ["id", "name"],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "title": "Stable room ID",
+              "description": "Use lowercase letters, numbers, hyphens or underscores. Keep this ID when renaming a room.",
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+            },
+            "name": {
+              "title": "Room name",
+              "type": "string",
+              "minLength": 1
+            },
+            "strategy": {
+              "title": "Coordination strategy",
+              "type": "string",
+              "default": "independent",
+              "oneOf": [
+                { "title": "Local vacancy and delay", "enum": ["independent"] },
+                { "title": "Also require presence in a related room", "enum": ["related-presence"] }
+              ]
+            },
+            "relatedRoomIds": {
+              "title": "Related room IDs",
+              "description": "Required by the related-presence strategy. Enter IDs of other rooms defined here.",
+              "type": "array",
+              "uniqueItems": true,
+              "default": [],
+              "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" }
+            },
+            "absenceDelaySeconds": {
+              "title": "Absence delay (seconds)",
+              "description": "Starts once the absence debounce has elapsed.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483,
+              "default": 120
+            },
+            "debounceSeconds": {
+              "title": "Absence debounce (seconds)",
+              "description": "Time an absence must remain stable. Presence cancels pending shutoff immediately.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483,
+              "default": 2
+            },
+            "priority": {
+              "title": "Priority",
+              "description": "Higher numbers publish first if several rooms become eligible together.",
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647,
+              "default": 0
+            },
+            "manualOverrideEnabled": {
+              "title": "Show the Manual Override switch",
+              "type": "boolean",
+              "default": true
+            },
+            "manualOverrideSeconds": {
+              "title": "Manual override duration (seconds)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483,
+              "default": 900
+            },
+            "maxInputAgeSeconds": {
+              "title": "Maximum occupancy input age (seconds)",
+              "description": "Use 0 for HomeKit sensors that send only changes. Enable only for a source that regularly reports its state. Must exceed the two absence delays combined.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483,
+              "default": 0
+            },
+            "lightingFeedbackEnabled": {
+              "title": "Show the Lighting Feedback switch",
+              "description": "Optional input for reporting lamp changes. It has no effect on permission.",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

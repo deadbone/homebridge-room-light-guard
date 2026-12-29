@@ -1,0 +1,59 @@
+{
+  "name": "homebridge-room-light-guard",
+  "displayName": "Room Light Guard",
+  "author": "deadbone",
+  "version": "0.1.0-beta.1",
+  "description": "Coordinate room occupancy and safe lighting shutoff through Apple Home automations.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/deadbone/homebridge-room-light-guard#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deadbone/homebridge-room-light-guard.git"
+  },
+  "bugs": {
+    "url": "https://github.com/deadbone/homebridge-room-light-guard/issues"
+  },
+  "type": "module",
+  "main": "dist/index.js",
+  "files": [
+    "assets/icon.png",
+    "CHANGELOG.md",
+    "dist/",
+    "config.schema.json",
+    "examples/"
+  ],
+  "keywords": [
+    "homebridge-plugin",
+    "supports-hap",
+    "homekit",
+    "lighting",
+    "occupancy"
+  ],
+  "engines": {
+    "homebridge": "^2.5.0",
+    "node": "^22.12.0 || ^24.0.0 || ^26.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/config.test.js test/coordinator.test.js test/homebridge.test.js",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "validate": "npm run lint && npm run format:check && npm test",
+    "prepack": "npm run build",
+    "verify:pack": "node tools/verify-pack.mjs",
+    "prepublishOnly": "npm run validate && npm run verify:pack"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.0.0",
+    "eslint": "^10.0.0",
+    "homebridge": "2.5.1",
+    "prettier": "^3.6.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.67.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
