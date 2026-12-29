@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2026-12-29 — HomeKit service names
 
+- Supply distinct configured names for the room switches, occupancy sensor and global switch. Upgrade existing accessories in place and preserve custom configured names from the cache.
+- Explain how to identify each switch in Eve and clear the virtual sensor's initial fault with a fresh presence report.
 - Explain the room ID format in the settings form and configuration errors. Clarify that the accessory display name does not select a room in Apple Home.
 
 ## 2026-12-29 — Trusted publishing

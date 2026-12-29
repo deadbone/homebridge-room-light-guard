@@ -61,6 +61,85 @@ function bridge({ rooms = [defaultRoom], cache = [], clock = new FakeClock(), ha
   };
 }
 
+test('exposes distinct HomeKit service names on new and previously cached accessories', async () => {
+  const rooms = [{ ...defaultRoom, name: 'GuardCuisine', lightingFeedbackEnabled: true }];
+  const first = bridge({ rooms });
+  const { ConfiguredName, Name } = first.api.hap.Characteristic;
+  const labels = new Map([
+    [ServiceIds.input, 'GuardCuisine Occupancy Input'],
+    [ServiceIds.permission, 'GuardCuisine Lighting Permission'],
+    [ServiceIds.override, 'GuardCuisine Manual Override'],
+    [ServiceIds.lighting, 'GuardCuisine Lighting Feedback'],
+    [ServiceIds.status, 'GuardCuisine Occupancy Status'],
+    [ServiceIds.coordination, 'Global Coordination'],
+  ]);
+  for (const app of [first, bridge({ rooms, cache: first.save() })]) {
+    for (const [id, label] of labels) {
+      const owner = id === ServiceIds.coordination ? 'Global Coordination' : 'GuardCuisine';
+      const accessory = app.accessory(owner);
+      assert.equal(accessory.UUID, first.accessory(owner).UUID);
+      const services = accessory.services.filter((service) => service.subtype === id);
+      assert.equal(services.length, 1);
+      const [service] = services;
+      assert.equal(service.displayName, label);
+      assert.equal(service.getCharacteristic(Name).value, label);
+      assert.ok(service.testCharacteristic(ConfiguredName), label);
+      assert.equal(await service.getCharacteristic(ConfiguredName).handleGetRequest(), label);
+    }
+  }
+});
+
+test('upgrades a cache without configured names, then preserves custom labels on rename', async () => {
+  const first = bridge();
+  const { ConfiguredName, Name } = first.api.hap.Characteristic;
+  const { Switch } = first.api.hap.Service;
+  const kitchen = first.accessory('Kitchen');
+  for (const service of kitchen.services) {
+    if (service.testCharacteristic(ConfiguredName)) {
+      service.removeCharacteristic(service.getCharacteristic(ConfiguredName));
+    }
+  }
+  const upgraded = bridge({ cache: first.save() });
+  assert.deepEqual(upgraded.registered, []);
+  const restored = upgraded.accessory('Kitchen');
+  assert.equal(restored.UUID, kitchen.UUID);
+  const input = restored.getServiceById(Switch, ServiceIds.input);
+  assert.ok(input.testCharacteristic(ConfiguredName));
+  assert.equal(input.getCharacteristic(ConfiguredName).value, 'Kitchen Occupancy Input');
+  await input.getCharacteristic(ConfiguredName).handleSetRequest('Présence cuisine', {});
+  const renamed = bridge({
+    rooms: [{ ...defaultRoom, name: 'Cuisine' }],
+    cache: [upgraded.api.platformAccessory.serialize(restored)],
+  });
+  const room = renamed.accessory('Cuisine');
+  const renamedInput = room.getServiceById(Switch, ServiceIds.input);
+  assert.equal(renamedInput.getCharacteristic(Name).value, 'Cuisine Occupancy Input');
+  assert.equal(renamedInput.getCharacteristic(ConfiguredName).value, 'Présence cuisine');
+  const permission = room.getServiceById(Switch, ServiceIds.permission);
+  assert.equal(permission.displayName, 'Cuisine Lighting Permission');
+  assert.equal(permission.getCharacteristic(ConfiguredName).value, permission.displayName);
+});
+
+test('clears the initial fault after a first OFF report passes debounce', async () => {
+  const { api, clock, control, sensor } = bridge();
+  const { StatusFault, OccupancyDetected } = api.hap.Characteristic;
+  const status = sensor('Kitchen');
+  const fault = status.getCharacteristic(StatusFault);
+  const input = control('Kitchen', ServiceIds.input);
+  assert.equal(input.value, false);
+  assert.equal(fault.value, StatusFault.GENERAL_FAULT);
+  await input.handleSetRequest(false, {});
+  clock.advance(999);
+  assert.equal(fault.value, StatusFault.GENERAL_FAULT);
+  clock.advance(1);
+  assert.equal(fault.value, StatusFault.NO_FAULT);
+  assert.equal(
+    await status.getCharacteristic(OccupancyDetected).handleGetRequest(),
+    OccupancyDetected.OCCUPANCY_NOT_DETECTED,
+  );
+  assert.equal(control('Kitchen', ServiceIds.permission).value, false);
+});
+
 test('registers actual HAP services and publishes a single permission edge on stable vacancy', async () => {
   const { clock, registered, control, sensor, api, HAPStatus } = bridge();
   assert.equal(registered.length, 2);

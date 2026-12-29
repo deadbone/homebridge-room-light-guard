@@ -18,6 +18,19 @@ export function describeAccessory(
     .setCharacteristic(hap.Characteristic.SerialNumber, id);
 }
 
+function nameService(hap: HAP, service: Service, name: string): void {
+  const { Name, ConfiguredName } = hap.Characteristic;
+  const previous = service.getCharacteristic(Name).value;
+  const configured = service.testCharacteristic(ConfiguredName)
+    ? service.getCharacteristic(ConfiguredName)
+    : service.addCharacteristic(ConfiguredName);
+
+  service.displayName = name;
+  service.updateCharacteristic(Name, name);
+  // Follow room renames only while the controller has kept the generated label.
+  if (!configured.value || configured.value === previous) configured.updateValue(name);
+}
+
 export function switchCharacteristic(
   hap: HAP,
   accessory: PlatformAccessory,
@@ -27,9 +40,8 @@ export function switchCharacteristic(
   const service =
     accessory.getServiceById(hap.Service.Switch, id) ??
     accessory.addService(hap.Service.Switch, name, id);
-  return service
-    .setCharacteristic(hap.Characteristic.Name, name)
-    .getCharacteristic(hap.Characteristic.On);
+  nameService(hap, service, name);
+  return service.getCharacteristic(hap.Characteristic.On);
 }
 
 function blockWrites(hap: HAP, characteristic: Characteristic): void {
@@ -93,7 +105,7 @@ export class RoomAccessory {
     this.sensor =
       accessory.getServiceById(hap.Service.OccupancySensor, ServiceIds.status) ??
       accessory.addService(hap.Service.OccupancySensor, statusName, ServiceIds.status);
-    this.sensor.setCharacteristic(hap.Characteristic.Name, statusName);
+    nameService(hap, this.sensor, statusName);
 
     this.permission = switchCharacteristic(
       hap,

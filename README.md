@@ -61,6 +61,14 @@ For `related-presence`, presence in a linked room can be ongoing when the vacanc
 
 The room services are grouped under one HomeKit accessory. In your app, select the specific service in the trigger, condition, or action picker. If Maison displays a composite tile, try showing the services as separate tiles where the app offers that option, or select the service in Eve. HomeKit has a [150-accessory limit per bridge](https://developers.homebridge.io/homebridge/index.html#limitations).
 
+### Identifying the switches in Eve
+
+The plugin supplies both `Name` and `ConfiguredName` for each service. For example, on **Cuisine**, send the sensor state to **Cuisine Occupancy Input**, use **Cuisine Lighting Permission** to trigger shutoff and turn on **Cuisine Manual Override** to keep lights on temporarily. Eve may still label the on/off value **Power** under each heading. Avoid identifying switches by their order or number.
+
+After updating, restart Homebridge and reopen Eve. Existing services keep their identifiers. Generated labels follow changes to the accessory display name, and custom configured names saved in the Homebridge cache are preserved. If generic labels persist, check the services in Apple Home before assigning any rules. Keep the same room ID and pairing.
+
+**General fault (code 1)** on the virtual occupancy sensor means occupancy is unknown. After a restart, the initial OFF position of **Occupancy Input** does not establish vacancy. With the two sensor automations in place, trigger a real detection on the physical sensor. The fault clears on a received ON or after a received OFF remains stable for the debounce period. If the warning persists, check that the automations target **Occupancy Input**, enable detailed logs and check for a fresh report. Shutoff remains blocked while occupancy is unknown.
+
 When a manual override starts or coordination is paused, pending permission is withdrawn. When permission can be evaluated again, a still-vacant room that has yet to receive a grant starts a full absence delay. Previously granted vacancies are not granted again just because a control was toggled. After a restart, the global switch and active manual holds are restored from Homebridge's accessory cache. Occupancy, lamp feedback and in-progress absence timers are discarded. A room stays protected until Homebridge receives a new occupancy write.
 
 ## Four rooms with Aqara and Hue
