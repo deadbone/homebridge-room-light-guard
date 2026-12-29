@@ -10,6 +10,7 @@ import { Coordinator } from './coordinator.js';
 import type { Clock, CoordinatorChange } from './coordinator.js';
 import {
   describeAccessory,
+  type InactiveReason,
   resetCachedRoom,
   RoomAccessory,
   switchCharacteristic,
@@ -38,7 +39,7 @@ export class RoomLightGuardPlatform implements DynamicPlatformPlugin {
 
   configureAccessory(accessory: PlatformAccessory): void {
     this.cached.set(accessory.UUID, accessory);
-    this.resetAccessory(accessory);
+    this.resetAccessory(accessory, 'startup');
   }
 
   private start(): void {
@@ -142,12 +143,12 @@ export class RoomLightGuardPlatform implements DynamicPlatformPlugin {
     this.log.error(message);
     const accessories = new Set(this.cached.values());
     for (const room of this.rooms.values()) accessories.add(room.accessory);
-    for (const accessory of accessories) this.resetAccessory(accessory);
+    for (const accessory of accessories) this.resetAccessory(accessory, 'fault');
   }
 
-  private resetAccessory(accessory: PlatformAccessory): void {
+  private resetAccessory(accessory: PlatformAccessory, reason: InactiveReason): void {
     try {
-      resetCachedRoom(this.api.hap, accessory);
+      resetCachedRoom(this.api.hap, accessory, reason);
     } catch (error) {
       this.log.error(`Unable to reset ${accessory.displayName} (${errorMessage(error)}).`);
     }

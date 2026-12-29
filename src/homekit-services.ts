@@ -51,23 +51,43 @@ function blockWrites(hap: HAP, characteristic: Characteristic): void {
   });
 }
 
-function publishOccupancy(hap: HAP, sensor: Service, occupancy: Occupancy): void {
-  const { OccupancyDetected, StatusFault } = hap.Characteristic;
+export type InactiveReason = 'startup' | 'fault';
+
+function publishOccupancy(
+  hap: HAP,
+  sensor: Service,
+  state: Exclude<Occupancy, 'unknown'> | InactiveReason,
+): void {
+  const { OccupancyDetected, StatusActive, StatusFault } = hap.Characteristic;
   const characteristic = sensor.getCharacteristic(OccupancyDetected);
-  if (occupancy === 'unknown') {
-    characteristic.updateValue(new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE));
-    sensor.updateCharacteristic(StatusFault, StatusFault.GENERAL_FAULT);
-  } else {
-    characteristic.updateValue(
-      occupancy === 'occupied'
-        ? OccupancyDetected.OCCUPANCY_DETECTED
-        : OccupancyDetected.OCCUPANCY_NOT_DETECTED,
+  if (state === 'startup' || state === 'fault') {
+    sensor.updateCharacteristic(StatusActive, false);
+    // Keep the binary value untouched at startup so a restart never signals a departure.
+    if (state === 'fault') {
+      characteristic.updateValue(
+        new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE),
+      );
+    }
+    sensor.updateCharacteristic(
+      StatusFault,
+      state === 'fault' ? StatusFault.GENERAL_FAULT : StatusFault.NO_FAULT,
     );
-    sensor.updateCharacteristic(StatusFault, StatusFault.NO_FAULT);
+    return;
   }
+  characteristic.updateValue(
+    state === 'occupied'
+      ? OccupancyDetected.OCCUPANCY_DETECTED
+      : OccupancyDetected.OCCUPANCY_NOT_DETECTED,
+  );
+  sensor.updateCharacteristic(StatusFault, StatusFault.NO_FAULT);
+  sensor.updateCharacteristic(StatusActive, true);
 }
 
-export function resetCachedRoom(hap: HAP, accessory: PlatformAccessory): void {
+export function resetCachedRoom(
+  hap: HAP,
+  accessory: PlatformAccessory,
+  reason: InactiveReason,
+): void {
   const permission = accessory.getServiceById(hap.Service.Switch, ServiceIds.permission);
   if (permission) {
     const output = permission.getCharacteristic(hap.Characteristic.On);
@@ -75,7 +95,7 @@ export function resetCachedRoom(hap: HAP, accessory: PlatformAccessory): void {
     output.updateValue(false);
   }
   const sensor = accessory.getServiceById(hap.Service.OccupancySensor, ServiceIds.status);
-  if (sensor) publishOccupancy(hap, sensor, 'unknown');
+  if (sensor) publishOccupancy(hap, sensor, reason);
 }
 
 export class RoomAccessory {
@@ -141,7 +161,12 @@ export class RoomAccessory {
 
   publish(current: RoomSnapshot, previous?: RoomSnapshot): void {
     if (current.occupancy !== previous?.occupancy) {
-      publishOccupancy(this.hap, this.sensor, current.occupancy);
+      const inactive = previous ? 'fault' : 'startup';
+      publishOccupancy(
+        this.hap,
+        this.sensor,
+        current.occupancy === 'unknown' ? inactive : current.occupancy,
+      );
     }
     if (current.permission !== previous?.permission)
       this.permission.updateValue(current.permission);

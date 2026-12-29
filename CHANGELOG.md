@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-29 — Waiting for presence
+
+- Mark the virtual occupancy sensor inactive without a fault until the first confirmed reading, including on upgrade. Keep automatic shutoff blocked during that wait.
+- Keep fault reporting for expired inputs and configuration or service failures.
+
 ## 2026-12-29 — HomeKit service names
 
 - Supply distinct configured names for the room switches, occupancy sensor and global switch. Upgrade existing accessories in place and preserve custom configured names from the cache.

@@ -120,18 +120,25 @@ test('upgrades a cache without configured names, then preserves custom labels on
   assert.equal(permission.getCharacteristic(ConfiguredName).value, permission.displayName);
 });
 
-test('clears the initial fault after a first OFF report passes debounce', async () => {
+test('waits without a fault until the first OFF report passes debounce', async () => {
   const { api, clock, control, sensor } = bridge();
-  const { StatusFault, OccupancyDetected } = api.hap.Characteristic;
+  const { StatusActive, StatusFault, OccupancyDetected } = api.hap.Characteristic;
   const status = sensor('Kitchen');
+  assert.ok(status.testCharacteristic(StatusActive));
+  const active = status.getCharacteristic(StatusActive);
   const fault = status.getCharacteristic(StatusFault);
   const input = control('Kitchen', ServiceIds.input);
   assert.equal(input.value, false);
-  assert.equal(fault.value, StatusFault.GENERAL_FAULT);
+  clock.advance(100_000);
+  assert.equal(await active.handleGetRequest(), false);
+  assert.equal(fault.value, StatusFault.NO_FAULT);
+  assert.equal(control('Kitchen', ServiceIds.permission).value, false);
   await input.handleSetRequest(false, {});
   clock.advance(999);
-  assert.equal(fault.value, StatusFault.GENERAL_FAULT);
+  assert.equal(active.value, false);
+  assert.equal(fault.value, StatusFault.NO_FAULT);
   clock.advance(1);
+  assert.equal(active.value, true);
   assert.equal(fault.value, StatusFault.NO_FAULT);
   assert.equal(
     await status.getCharacteristic(OccupancyDetected).handleGetRequest(),
@@ -141,10 +148,11 @@ test('clears the initial fault after a first OFF report passes debounce', async 
 });
 
 test('registers actual HAP services and publishes a single permission edge on stable vacancy', async () => {
-  const { clock, registered, control, sensor, api, HAPStatus } = bridge();
+  const { clock, registered, control, sensor, api } = bridge();
   assert.equal(registered.length, 2);
-  const { OccupancyDetected, StatusFault } = api.hap.Characteristic;
+  const { OccupancyDetected, StatusActive, StatusFault } = api.hap.Characteristic;
   const occupancy = sensor('Kitchen').getCharacteristic(OccupancyDetected);
+  const active = sensor('Kitchen').getCharacteristic(StatusActive);
   const fault = sensor('Kitchen').getCharacteristic(StatusFault);
   const input = control('Kitchen', ServiceIds.input);
   const permission = control('Kitchen', ServiceIds.permission);
@@ -153,15 +161,14 @@ test('registers actual HAP services and publishes a single permission edge on st
     if (oldValue !== newValue) edges.push(newValue);
   });
   assert.deepEqual(occupancy.props.perms.sort(), ['ev', 'pr']);
-  assert.equal(fault.value, StatusFault.GENERAL_FAULT);
-  await assert.rejects(
-    occupancy.handleGetRequest(),
-    (status) => status === HAPStatus.SERVICE_COMMUNICATION_FAILURE,
-  );
+  assert.equal(active.value, false);
+  assert.equal(fault.value, StatusFault.NO_FAULT);
+  await assert.doesNotReject(occupancy.handleGetRequest());
   assert.equal(await permission.handleGetRequest(), false);
 
   await input.handleSetRequest(1, {});
   assert.equal(await occupancy.handleGetRequest(), OccupancyDetected.OCCUPANCY_DETECTED);
+  assert.equal(active.value, true);
   assert.equal(fault.value, StatusFault.NO_FAULT);
   await input.handleSetRequest(false, {});
   clock.advance(3999);
@@ -175,6 +182,37 @@ test('registers actual HAP services and publishes a single permission edge on st
   await input.handleSetRequest(true, {});
   assert.deepEqual(edges, [true, false]);
   api.signalShutdown();
+});
+
+test('an expired report still faults, blocks shutoff and recovers on fresh presence', async () => {
+  const { api, clock, control, sensor, HAPStatus } = bridge({
+    rooms: [{ ...defaultRoom, maxInputAgeSeconds: 5 }],
+  });
+  const { OccupancyDetected, StatusActive, StatusFault } = api.hap.Characteristic;
+  const status = sensor('Kitchen');
+  const occupancy = status.getCharacteristic(OccupancyDetected);
+  const fault = status.getCharacteristic(StatusFault);
+  const active = status.getCharacteristic(StatusActive);
+  const input = control('Kitchen', ServiceIds.input);
+  const permission = control('Kitchen', ServiceIds.permission);
+  clock.advance(10_000);
+  assert.equal(fault.value, StatusFault.NO_FAULT);
+  await input.handleSetRequest(false, {});
+  clock.advance(4000);
+  assert.equal(permission.value, true);
+  clock.advance(1000);
+  assert.equal(permission.value, false);
+  assert.equal(active.value, false);
+  assert.equal(fault.value, StatusFault.GENERAL_FAULT);
+  await assert.rejects(
+    occupancy.handleGetRequest(),
+    (code) => code === HAPStatus.SERVICE_COMMUNICATION_FAILURE,
+  );
+  await input.handleSetRequest(true, {});
+  assert.equal(active.value, true);
+  assert.equal(fault.value, StatusFault.NO_FAULT);
+  assert.equal(await occupancy.handleGetRequest(), OccupancyDetected.OCCUPANCY_DETECTED);
+  assert.equal(permission.value, false);
 });
 
 test('rejects writes to permission and still serves the authoritative value afterwards', async () => {
@@ -222,11 +260,11 @@ test('restores controls using the Homebridge cache, preserves UUID on rename and
   );
   assert.equal(await second.control('Cuisine', ServiceIds.override).handleGetRequest(), true);
   assert.equal(await second.control('Cuisine', ServiceIds.permission).handleGetRequest(), false);
-  const { OccupancyDetected } = second.api.hap.Characteristic;
-  await assert.rejects(
-    second.sensor('Cuisine').getCharacteristic(OccupancyDetected).handleGetRequest(),
-    (status) => status === second.HAPStatus.SERVICE_COMMUNICATION_FAILURE,
-  );
+  const { OccupancyDetected, StatusActive, StatusFault } = second.api.hap.Characteristic;
+  const status = second.sensor('Cuisine');
+  assert.equal(status.getCharacteristic(StatusActive).value, false);
+  assert.equal(status.getCharacteristic(StatusFault).value, StatusFault.NO_FAULT);
+  await assert.doesNotReject(status.getCharacteristic(OccupancyDetected).handleGetRequest());
   second.clock.advance(900_000);
   assert.equal(await second.control('Cuisine', ServiceIds.override).handleGetRequest(), false);
   assert.equal(await second.control('Cuisine', ServiceIds.permission).handleGetRequest(), false);
@@ -235,6 +273,39 @@ test('restores controls using the Homebridge cache, preserves UUID on rename and
   assert.equal(await fresh.control('Kitchen', ServiceIds.permission).handleGetRequest(), false);
   fresh.clock.advance(10_000);
   assert.equal(await fresh.control('Kitchen', ServiceIds.permission).handleGetRequest(), false);
+});
+
+test('upgrading a cache with the old startup fault clears it before the first report', async () => {
+  const first = bridge();
+  const { OccupancyDetected, StatusActive, StatusFault } = first.api.hap.Characteristic;
+  const legacy = first.sensor('Kitchen');
+  legacy.removeCharacteristic(legacy.getCharacteristic(StatusActive));
+  legacy.updateCharacteristic(StatusFault, StatusFault.GENERAL_FAULT);
+  const second = bridge({ cache: first.save() });
+  const sensor = second.sensor('Kitchen');
+  assert.ok(sensor.testCharacteristic(StatusActive));
+  assert.equal(sensor.getCharacteristic(StatusActive).value, false);
+  assert.equal(sensor.getCharacteristic(StatusFault).value, StatusFault.NO_FAULT);
+  await assert.doesNotReject(sensor.getCharacteristic(OccupancyDetected).handleGetRequest());
+  assert.equal(second.control('Kitchen', ServiceIds.permission).value, false);
+});
+
+test('a restart keeps a cached detection inactive without synthesizing a vacancy', async () => {
+  const first = bridge();
+  const { OccupancyDetected, StatusActive, StatusFault } = first.api.hap.Characteristic;
+  await first.control('Kitchen', ServiceIds.input).handleSetRequest(true, {});
+  const second = bridge({ cache: first.save() });
+  const status = second.sensor('Kitchen');
+  assert.equal(status.getCharacteristic(StatusActive).value, false);
+  assert.equal(status.getCharacteristic(StatusFault).value, StatusFault.NO_FAULT);
+  assert.equal(
+    await status.getCharacteristic(OccupancyDetected).handleGetRequest(),
+    OccupancyDetected.OCCUPANCY_DETECTED,
+  );
+  second.clock.advance(100_000);
+  assert.equal(second.control('Kitchen', ServiceIds.permission).value, false);
+  await second.control('Kitchen', ServiceIds.input).handleSetRequest(true, {});
+  assert.equal(status.getCharacteristic(StatusActive).value, true);
 });
 
 test('optional switches follow configuration and lighting feedback never drives permission', async () => {
@@ -261,6 +332,12 @@ test('invalid configuration protects cached permission without removing HomeKit 
   assert.deepEqual(second.removed, []);
   assert.deepEqual(second.registered, []);
   assert.match(second.logs.join('\n'), /Invalid configuration.*duplicate ID/);
+  const { StatusActive, StatusFault } = second.api.hap.Characteristic;
+  assert.equal(second.sensor('Kitchen').getCharacteristic(StatusActive).value, false);
+  assert.equal(
+    second.sensor('Kitchen').getCharacteristic(StatusFault).value,
+    StatusFault.GENERAL_FAULT,
+  );
   assert.equal(await second.control('Kitchen', ServiceIds.permission).handleGetRequest(), false);
   await assert.rejects(
     second.control('Kitchen', ServiceIds.permission).handleSetRequest(true),
@@ -291,7 +368,7 @@ test('leaves the platform inactive and clears old accessories when no rooms are 
 });
 
 test('logs a timed publication failure and blocks further shutoff permissions', async () => {
-  const { clock, control, logs } = bridge({
+  const { api, clock, control, logs, sensor } = bridge({
     rooms: [defaultRoom, { ...defaultRoom, id: 'office', name: 'Office' }],
   });
   const kitchen = control('Kitchen', ServiceIds.permission);
@@ -305,6 +382,9 @@ test('logs a timed publication failure and blocks further shutoff permissions', 
   clock.advance(4000);
 
   assert.match(logs.join('\n'), /Unable to update room state.*Test publication failure/);
+  const { StatusActive, StatusFault } = api.hap.Characteristic;
+  assert.equal(sensor('Office').getCharacteristic(StatusActive).value, false);
+  assert.equal(sensor('Office').getCharacteristic(StatusFault).value, StatusFault.GENERAL_FAULT);
   assert.equal(await kitchen.handleGetRequest(), false);
   assert.equal(await office.handleGetRequest(), false);
   assert.equal(clock.timers.size, 0);
