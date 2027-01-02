@@ -1,5 +1,9 @@
 # Changelog
 
+## 2027-01-02 — Setup guides
+
+- Document each Homebridge setting, a two-room configuration and Apple Home automations in English and French. Explain when to use a shortcut for the final shutoff checks. No change to plugin behavior or settings.
+
 ## 2027-01-02 — Room timing and relighting
 
 - Enter all durations as whole seconds in Homebridge UI.

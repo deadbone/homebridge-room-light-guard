@@ -1,5 +1,7 @@
 # Room Light Guard
 
+[Settings](#configuration) · [Apple Home automations](#apple-home-automations) · [Guide en français](https://github.com/deadbone/homebridge-room-light-guard/blob/main/docs/guide-fr.md)
+
 <img src="https://raw.githubusercontent.com/deadbone/homebridge-room-light-guard/main/assets/icon.png" width="112" alt="Room Light Guard" />
 
 Room Light Guard coordinates when Apple Home may turn off lighting in multiple rooms. A native presence sensor reports to a virtual input, the plugin checks the room's absence timer and other safeguards, and an Apple Home automation controls the lamps. Existing Hue lights, Aqara presence sensors, and other suitable HomeKit accessories stay paired to the same Apple Home.
@@ -29,36 +31,83 @@ Open the plugin's **Settings** in Homebridge UI, add the rooms, save, and restar
 
 ## Configuration
 
-In `config.json`, place the platform block in `platforms`. `debug` enables detailed decisions in the Homebridge log. The `rooms` array is editable in Homebridge UI. Set `awayModeEnabled` at platform level to add **Away Mode** to the global accessory. The default is `false`.
+Start with one room and the [three basic automations](#apple-home-automations). Add optional controls once you have seen both presence and absence reach the plugin. Existing installations can keep their IDs and working automations.
 
-Enter durations directly in whole seconds. The plugin accepts up to 2,147,483 seconds per field. Existing configurations keep their settings and service identifiers. All new options are off by default.
+### Platform settings
 
-For example, enter `cuisine` as the **Room ID** and `Cuisine` as the **Accessory display name**. Uppercase letters in an ID such as `CuisineID` cause a validation error. The display name gives you controls such as **Cuisine Occupancy Input**. It can differ from the room name in Apple Home. Assign the accessory to a room in the Home app. Matching names do not link sensors or lights automatically.
+For manual configuration, put one object with `"platform": "RoomLightGuard"` in the `platforms` array of `config.json`. If Homebridge manages a child bridge, leave its `_bridge` block in place.
 
-| Room setting                   | Default          | Behavior                                                                                                                                                                                            |
-| ------------------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                           | Required         | Unique, stable ID. Use up to 64 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit.                                                                           |
-| `name`                         | Required         | Display name for the accessory and its controls. It does not select a room in Apple Home.                                                                                                           |
-| `strategy`                     | `independent`    | `independent` uses the room's own vacancy and delay. `related-presence` also requires presence reported in at least one related room.                                                               |
-| `relatedRoomIds`               | `[]`             | Existing room IDs, excluding this room. Required for `related-presence`.                                                                                                                            |
-| `relatedPresenceWindowSeconds` | `0`              | Time to observe a linked room from the first absence report. Zero allows any time during that vacancy.                                                                                              |
-| `nightDelayEnabled`            | `false`          | Use a separate absence delay during the configured night period.                                                                                                                                    |
-| `nightStart`, `nightEnd`       | `22:00`, `07:00` | Local 24-hour times on the Homebridge host. Include the start and exclude the end. Use different times.                                                                                             |
-| `nightAbsenceDelaySeconds`     | `120`            | Delay for a countdown that starts at night when enabled.                                                                                                                                            |
-| `absenceDelaySeconds`          | `120`            | Full delay after the vacancy has passed debounce.                                                                                                                                                   |
-| `debounceSeconds`              | `2`              | How long the input must remain OFF before the engine reports vacancy and begins the absence delay.                                                                                                  |
-| `priority`                     | `0`              | Higher values publish first if permissions become ready in the same evaluation, with room ID as the tie-break. The home hub determines scene execution order.                                       |
-| `manualOverrideEnabled`        | `true`           | Exposes the Manual Override switch for this room.                                                                                                                                                   |
-| `manualOverrideSeconds`        | `900`            | Duration of the override. An ON write during an active hold leaves its deadline intact. Use OFF and then ON to start another hold.                                                                  |
-| `maxInputAgeSeconds`           | `0`              | Optional timeout for a source that regularly writes its current state. Set it above debounce plus the longer of the enabled day and night delays. A value of `0` accepts transition-only reporting. |
-| `lightingFeedbackEnabled`      | `false`          | Adds an optional switch for reporting observed lamp changes. Informational by default.                                                                                                              |
-| `protectRelighting`            | `false`          | Start a manual override when a light comes back on during vacancy. Requires both `lightingFeedbackEnabled` and `manualOverrideEnabled`.                                                             |
+| Homebridge UI             | JSON key          | Default            | What to set                                                                                                                                 |
+| ------------------------- | ----------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Platform name             | `name`            | `Room Light Guard` | Label for this platform in Homebridge. Each room has its own display name.                                                                  |
+| Detailed logs             | `debug`           | `false`            | Enable while troubleshooting to log occupancy, lighting and permission when a room changes.                                                 |
+| Show the Away Mode switch | `awayModeEnabled` | `false`            | Adds a switch to the global accessory. Set up both departure and arrival rules below. Enabling the setting only makes the switch available. |
+| Rooms                     | `rooms`           | `[]`               | One entry per room. Saving an empty list or omitting it removes all plugin accessories on restart.                                          |
 
-For `related-presence`, presence in a linked room can be ongoing when the vacancy begins or received while that vacancy is pending. A brief confirmed presence counts for that same vacancy. The room's own absence delay still applies, and any return to that room ends the vacancy. If nobody goes to a linked room, for example when everyone leaves the home directly, the lights can remain on. Use `independent` in rooms where local vacancy alone should suffice.
+### Room settings
+
+Enter whole seconds from 0 to 2,147,483, except that a manual override lasts at least one second. In JSON use numbers and booleans without quotes. Unknown keys, duplicate IDs and invalid values suspend coordination for the entire platform. Check the field path in the Homebridge log before restarting.
+
+| Homebridge UI                         | JSON key                       | Default       | What to set                                                                                                                                                    |
+| ------------------------------------- | ------------------------------ | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Room ID (lowercase, e.g. cuisine)     | `id`                           | Required      | Unique ID of 1–64 lowercase letters (a–z) or digits. Hyphens and underscores are also allowed after the first character. Keep the ID when renaming.            |
+| Accessory display name                | `name`                         | Required      | Nonblank label such as `Cuisine`. It prefixes the service names. Assign the room in Apple Home yourself.                                                       |
+| Coordination strategy                 | `strategy`                     | `independent` | **Local vacancy and delay** uses only this room. **Also require presence in a related room** (`related-presence`) adds a check on at least one linked room.    |
+| Related room IDs                      | `relatedRoomIds`               | `[]`          | Leave empty for independent rooms. Otherwise enter at least one other room ID, one per row. All entries must exist and be distinct. Links can be one-way.      |
+| Related presence window (seconds)     | `relatedPresenceWindowSeconds` | `0`           | Time to observe linked presence from the first absence report. Zero allows the entire vacancy.                                                                 |
+| Absence debounce (seconds)            | `debounceSeconds`              | `2`           | How long absence must remain uninterrupted before confirmation. Zero confirms it immediately. A return cancels the pending shutoff.                            |
+| Absence delay (seconds)               | `absenceDelaySeconds`          | `120`         | Countdown after confirmation. Zero removes this wait. The default total is 2 + 120 = 122 seconds if all conditions are met.                                    |
+| Use a different delay at night        | `nightDelayEnabled`            | `false`       | Enable to use the night delay within the interval below. Otherwise the regular delay applies all day.                                                          |
+| Night starts at                       | `nightStart`                   | `22:00`       | Inclusive start in 24-hour `HH:mm` format, local to the Homebridge host.                                                                                       |
+| Night ends at                         | `nightEnd`                     | `07:00`       | Exclusive end in the same format. The period may cross midnight. Use different start and end times when enabled.                                               |
+| Night absence delay (seconds)         | `nightAbsenceDelaySeconds`     | `120`         | Replaces the regular countdown at night. Debounce still applies.                                                                                               |
+| Priority                              | `priority`                     | `0`           | Integer from −2,147,483,648 to 2,147,483,647. Higher values publish first for simultaneous decisions, then room ID breaks ties. The hub controls action order. |
+| Show the Manual Override switch       | `manualOverrideEnabled`        | `true`        | Adds a per-room switch to pause automatic shutoff. Required for relighting protection.                                                                         |
+| Manual override duration (seconds)    | `manualOverrideSeconds`        | `900`         | Hold for 15 minutes by default. A repeated ON keeps the original deadline. Use OFF to release early, then ON to start a new hold.                              |
+| Maximum occupancy input age (seconds) | `maxInputAgeSeconds`           | `0`           | Leave at zero for sensors reporting only changes. For periodic reports, allow more than debounce plus the longest enabled delay. Expiry blocks shutoff.        |
+| Show the Lighting Feedback switch     | `lightingFeedbackEnabled`      | `false`       | Adds an input for lamp ON and OFF reports. Informational by default.                                                                                           |
+| Protect lights switched back on       | `protectRelighting`            | `false`       | Requires Lighting Feedback and Manual Override. A reported OFF → ON during absence starts the same timed hold.                                                 |
+
+### Two-room example
+
+Use this as a single platform block for a new setup. For an existing installation, copy only the options you need and keep your own room IDs. Here **Cuisine** links to **Salon** by its ID `living-room`. Each room needs its own physical sensor reports.
+
+```json
+{
+  "platform": "RoomLightGuard",
+  "name": "Room Light Guard",
+  "debug": false,
+  "awayModeEnabled": true,
+  "rooms": [
+    { "id": "living-room", "name": "Salon" },
+    {
+      "id": "kitchen",
+      "name": "Cuisine",
+      "strategy": "related-presence",
+      "relatedRoomIds": ["living-room"],
+      "relatedPresenceWindowSeconds": 30,
+      "absenceDelaySeconds": 90,
+      "debounceSeconds": 2,
+      "nightDelayEnabled": true,
+      "nightStart": "22:00",
+      "nightEnd": "07:00",
+      "nightAbsenceDelaySeconds": 30,
+      "priority": 10,
+      "manualOverrideEnabled": true,
+      "manualOverrideSeconds": 900,
+      "maxInputAgeSeconds": 0,
+      "lightingFeedbackEnabled": true,
+      "protectRelighting": true
+    }
+  ]
+}
+```
+
+If Cuisine reports absence at 18:00:00 and Salon reports presence at 18:00:12, the earliest permission is 18:01:32. The 30-second window runs alongside the countdown. At 23:00:00, the same sequence allows shutoff at 23:00:32. A return to Cuisine before permission cancels it.
 
 ### Optional controls
 
-**Linked rooms.** With a 30-second related presence window, the first OFF opens the window. An occupied room already counts, as does a presence report 12 seconds later. The first detection at 30 seconds or later is too late. Repeated OFF reports do not extend the window. A detection within the window still counts if the absence delay is longer. Set the window to zero to keep the original behavior.
+**Linked rooms.** With a 30-second related presence window, the first OFF opens the window. A linked room already occupied at the first OFF counts unless it has begun reporting absence. A new presence report 12 seconds later also counts. The first detection at 30 seconds or later is too late. Repeated OFF reports do not extend the window. A detection within the window still counts if the absence delay is longer. Set the window to zero to keep the original behavior.
 
 **Day and night.** For a hallway, try a 180-second absence delay and a 30-second night delay. Enable the night delay and set the times in the host's time zone, for example 22:00 to 07:00. The plugin selects the delay when absence is confirmed or when a pause ends, whichever comes later. Crossing a time boundary during the countdown does not change it.
 
@@ -78,7 +127,7 @@ For `related-presence`, presence in a linked room can be ongoing when the vacanc
 | **Global Coordination** | Pauses all shutoffs when OFF, including independent rooms and Away Mode.                                                                                                                                            |
 | **Away Mode**           | Optional switch on the global accessory. ON allows local vacancy to suffice while the home is empty.                                                                                                                |
 
-The room services are grouped under one HomeKit accessory. In your app, select the specific service in the trigger, condition, or action picker. If Maison displays a composite tile, try showing the services as separate tiles where the app offers that option, or select the service in Eve. HomeKit has a [150-accessory limit per bridge](https://developers.homebridge.io/homebridge/index.html#limitations).
+The room services are grouped under one HomeKit accessory. In your app, select the specific service in the trigger, condition, or action picker. If Apple Home displays a composite tile, try showing the services as separate tiles where the app offers that option, or select the service in Eve. HomeKit has a [150-accessory limit per bridge](https://developers.homebridge.io/homebridge/index.html#limitations).
 
 ### Identifying the switches in Eve
 
@@ -90,7 +139,7 @@ After updating, restart Homebridge and reopen Eve. Existing services keep their 
 
 **General fault (code 1).** Check the Homebridge log for a configuration or service failure, or a report older than `maxInputAgeSeconds`. After a timeout, a fresh confirmed reading clears the fault. For a sensor automation that reports only changes, keep the default age limit of zero.
 
-When a manual override starts or coordination is paused, pending permission is withdrawn. When permission can be evaluated again, a still-vacant room that has yet to receive a grant starts a full absence delay. Previously granted vacancies are not granted again just because a control was toggled. After a restart, the global switch and active manual holds are restored from Homebridge's accessory cache. Occupancy, lamp feedback and in-progress absence timers are discarded. A room stays protected until Homebridge receives a new occupancy write.
+When a manual override starts or coordination is paused, pending permission is withdrawn. When permission can be evaluated again, a still-vacant room that has yet to receive a grant starts a full absence delay. Previously granted vacancies are not granted again just because a control was toggled. After a restart, Homebridge restores Global Coordination and active manual holds from its accessory cache. Away Mode starts OFF. Occupancy, lamp feedback and in-progress absence timers are discarded. A room stays protected until Homebridge receives a new occupancy write.
 
 ## Four rooms with Aqara and Hue
 
@@ -98,15 +147,39 @@ Use the provided [four-room platform block](examples/four-rooms.platform.json) f
 
 Add the Hue lights through the Hue Bridge in Apple Home. Add the corresponding Aqara presence sensors to the same home. Aqara FP2 zones can be exposed as presence sensors in Apple Home after you configure the zones in the Aqara app. Use one appropriate physical sensor or zone per configured room. [Philips Hue setup](https://www.philips-hue.com/en-ca/explore-hue/works-with/apple-homekit/set-up) · [Aqara FP2 zones](https://www.aqara.com/eu/news-eu/aqara-adds-presence-sensor-fp2-to-its-smart-sensor-portfolio/)
 
-### Apple Home automations
+## Apple Home automations
 
-1. In **Automation**, add a sensor automation for the room's physical Aqara sensor. Select the event for detected presence and set that room's **Occupancy Input** to **ON**.
-2. Add a second automation for the same sensor when presence stops. Set the same **Occupancy Input** to **OFF**. Verify both transitions reach the plugin before attaching any lights. A motion-only input can miss an occupant who is still.
-3. Add a single shutoff automation triggered when the room's **Lighting Permission** turns **ON**. If the necessary states are available on your setup, choose **Convert To Shortcut** and use a condition to check that permission is still ON and the **physical Aqara sensor** reports no presence. Only inside that branch, turn off that room's Hue lights. If the accessory state cannot be obtained, leave the lights alone. If those conditions are unavailable in Maison, use the Eve rule below. [Apple Home automations](https://support.apple.com/guide/iphone/use-automations-iph6d50ec543/ios) · [Home automations in Shortcuts](https://support.apple.com/guide/shortcuts/create-a-new-home-automation-apd2a290f633/ios)
+In Apple Home choose **+ → Add Automation**. Use **A Sensor Detects Something** for the physical sensor and **An Accessory Is Controlled** for a switch or lamp. Select the specific service under the room accessory. Leave automatic turn-off timers disabled on virtual inputs. See [Apple's automation guide](https://support.apple.com/en-us/102313).
 
-For example, when a person leaves the Cuisine for the Salon, the Cuisine input must report OFF and the Salon input ON. The Cuisine permission is granted only after its full delay. The Salon stays protected. The Chambre and Bureau are evaluated from their own inputs. Repeat the setup for all four rooms and keep each shutoff action scoped to its own lights.
+| Scope                            | Trigger                              | Action                                                           |
+| -------------------------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| Each room                        | Physical sensor detects presence     | Set **Occupancy Input** ON.                                      |
+| Each room                        | Physical sensor reports no presence  | Set **Occupancy Input** OFF.                                     |
+| Each room                        | **Lighting Permission** turns ON     | Run the two checks below, then turn off only this room's lights. |
+| Each room using feedback         | The selected lamp or group turns OFF | Set **Lighting Feedback** OFF.                                   |
+| Each room using feedback         | The same lamp or group turns ON      | Set **Lighting Feedback** ON.                                    |
+| Once per home if using Away Mode | Last resident leaves home            | Set **Away Mode** ON.                                            |
+| Once per home if using Away Mode | First resident arrives home          | Set **Away Mode** OFF.                                           |
 
-Only source automations should write Occupancy Input. Keep Lighting Permission and Occupancy Status out of rules that write back to that input. The plugin deduplicates repeated states and acts on the order in which reports arrive. HomeKit switch writes provide no sensor timestamp, so the plugin cannot reconstruct a delayed or misordered report.
+For arrival and departure rules, select your home and include everyone whose presence should count. Check location sharing on each participating device. Keep **Global Coordination** ON. No additional rules are needed for night hours, linked rooms or the expiry of a hold. The [two-room example](#two-room-example) uses ten automations (six basic rules, two feedback rules in Cuisine and two for Away Mode). Reuse existing rules that already do the same job.
+
+### Why convert the shutoff rule to a shortcut?
+
+**Lighting Permission** turning ON tells the hub when to start the rule. Someone might return before the hub runs the action. The physical sensor may already show presence while its separate automation is still updating the plugin. A manual override can also have revoked permission. Checking both values just before shutoff covers these two cases.
+
+1. For the third rule only, choose **Cuisine Lighting Permission** turning ON. On the action selection screen, scroll down and choose **Convert To Shortcut** if available. Use a home automation. [Apple's shortcut instructions](https://support.apple.com/en-gu/guide/shortcuts/apd2a290f633/9.0/ios/26)
+2. Add an **If** that reads the current state of **Cuisine Lighting Permission**. Continue only if it is ON.
+3. Inside that branch, add another **If** that checks the **physical** kitchen sensor for an explicit absence. **Occupancy Status** is the plugin's own reading and cannot provide this independent check.
+4. Put the action to turn off the kitchen lights inside the second **If**. Leave both **Otherwise** branches empty. If a read fails or the result is unknown, leave the lights alone.
+
+The plugin already handles the delay. Do not add a wait. If an existing rule checks both conditions, keep it. If Apple Home cannot read both values, use the [Eve rule](#eve-rules) instead. Use only one shutoff rule per room. A cached reading can still be stale, and the plugin cannot recall a command already issued.
+
+### Check the setup
+
+1. Before enabling shutoff, walk into and out of each room. Check that **Occupancy Input** follows the sensor and **Occupancy Status** clears after debounce. Only the physical sensor rules should write to **Occupancy Input**. Never feed **Lighting Permission** or **Occupancy Status** back into it.
+2. Walk back in before the countdown ends. **Lighting Permission** should stay OFF. Leave again and meet the linked condition if enabled. Expect one ON event after the full delay.
+3. With feedback enabled, verify that an actual OFF then ON during absence activates **Manual Override** when protection is enabled. Check that the two feedback rules control only the virtual input.
+4. After a restart, trigger a fresh sensor cycle. Verify **Away Mode** is OFF and check the restored **Global Coordination** and **Manual Override** switches.
 
 ### Eve rules
 
@@ -132,7 +205,7 @@ Use the two Aqara-to-input automations above, or create equivalent Eve rules wit
 
 ## Development
 
-Run `npm ci --engine-strict`, then `npm run validate` for linting, formatting, TypeScript compilation and tests. The decision engine uses a simulated clock in tests. Homebridge integration tests exercise the actual Homebridge API, HAP characteristic reads and writes, accessory identity, and cache restoration. Use `npm run verify:pack` to build and inspect the actual package archive. A real HomePod or Apple TV with Maison or Eve is required to verify client presentation and end-to-end execution of the physical-device automations.
+Run `npm ci --engine-strict`, then `npm run validate` for linting, formatting, TypeScript compilation and tests. The decision engine uses a simulated clock in tests. Homebridge integration tests exercise the actual Homebridge API, HAP characteristic reads and writes, accessory identity, and cache restoration. Use `npm run verify:pack` to build and inspect the actual package archive. A real HomePod or Apple TV with Apple Home or Eve is required to verify client presentation and end-to-end execution of the physical-device automations.
 
 ## Publishing
 
