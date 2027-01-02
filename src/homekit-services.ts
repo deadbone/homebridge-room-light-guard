@@ -44,8 +44,39 @@ export function switchCharacteristic(
   return service.getCharacteristic(hap.Characteristic.On);
 }
 
-function blockWrites(hap: HAP, characteristic: Characteristic): void {
-  characteristic.onGet(() => characteristic.value === true);
+export function optionalSwitch(
+  hap: HAP,
+  accessory: PlatformAccessory,
+  enabled: boolean,
+  id: string,
+  name: string,
+) {
+  if (enabled) return switchCharacteristic(hap, accessory, id, name);
+  const existing = accessory.getServiceById(hap.Service.Switch, id);
+  if (existing) accessory.removeService(existing);
+  return undefined;
+}
+
+function unavailable(hap: HAP): never {
+  throw new hap.HapStatusError(hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+}
+
+export function bindControl(
+  hap: HAP,
+  control: Characteristic,
+  coordinator: Coordinator,
+  write: (on: boolean) => void,
+): void {
+  control.onSet((value) => {
+    if (!coordinator.running) unavailable(hap);
+    write(value === true);
+    // Publishing the resulting state can itself suspend the platform.
+    if (!coordinator.running) unavailable(hap);
+  });
+}
+
+function blockWrites(hap: HAP, characteristic: Characteristic, read = () => false): void {
+  characteristic.onGet(read);
   characteristic.onSet(() => {
     throw new hap.HapStatusError(hap.HAPStatus.READ_ONLY_CHARACTERISTIC);
   });
@@ -83,11 +114,24 @@ function publishOccupancy(
   sensor.updateCharacteristic(StatusActive, true);
 }
 
-export function resetCachedRoom(
+export function resetCachedAccessory(
   hap: HAP,
   accessory: PlatformAccessory,
   reason: InactiveReason,
 ): void {
+  for (const id of [
+    ServiceIds.coordination,
+    ServiceIds.away,
+    ServiceIds.input,
+    ServiceIds.override,
+    ServiceIds.lighting,
+  ]) {
+    const control = accessory
+      .getServiceById(hap.Service.Switch, id)
+      ?.getCharacteristic(hap.Characteristic.On);
+    control?.onSet(() => unavailable(hap));
+    if (reason === 'fault') control?.onGet(() => unavailable(hap));
+  }
   const permission = accessory.getServiceById(hap.Service.Switch, ServiceIds.permission);
   if (permission) {
     const output = permission.getCharacteristic(hap.Characteristic.On);
@@ -117,9 +161,8 @@ export class RoomAccessory {
       ServiceIds.input,
       `${room.name} Occupancy Input`,
     );
-    input
-      .updateValue(false)
-      .onSet((value) => coordinator.observeOccupancy(room.id, value === true));
+    input.updateValue(false);
+    bindControl(hap, input, coordinator, (on) => coordinator.observeOccupancy(room.id, on));
 
     const statusName = `${room.name} Occupancy Status`;
     this.sensor =
@@ -133,29 +176,36 @@ export class RoomAccessory {
       ServiceIds.permission,
       `${room.name} Lighting Permission`,
     );
-    blockWrites(hap, this.permission);
+    blockWrites(hap, this.permission, () => coordinator.isPermitted(room.id));
 
-    this.override = this.optionalSwitch(
+    this.override = optionalSwitch(
+      hap,
+      accessory,
       room.manualOverrideEnabled,
       ServiceIds.override,
       `${room.name} Manual Override`,
     );
-    this.override?.onSet((value) => {
-      this.writingOverride = true;
-      try {
-        coordinator.setOverride(room.id, value === true);
-      } finally {
-        this.writingOverride = false;
-      }
-    });
+    if (this.override)
+      bindControl(hap, this.override, coordinator, (on) => {
+        this.writingOverride = true;
+        try {
+          coordinator.setOverride(room.id, on);
+        } finally {
+          this.writingOverride = false;
+        }
+      });
 
-    this.optionalSwitch(
+    const feedback = optionalSwitch(
+      hap,
+      accessory,
       room.lightingFeedbackEnabled,
       ServiceIds.lighting,
       `${room.name} Lighting Feedback`,
-    )
-      ?.updateValue(false)
-      .onSet((value) => coordinator.observeLighting(room.id, value === true));
+    );
+    if (feedback) {
+      feedback.updateValue(false);
+      bindControl(hap, feedback, coordinator, (on) => coordinator.observeLighting(room.id, on));
+    }
     this.publish(coordinator.getRoom(room.id));
   }
 
@@ -175,12 +225,5 @@ export class RoomAccessory {
       if (current.overrideUntil === undefined) delete this.accessory.context.overrideUntil;
       else this.accessory.context.overrideUntil = current.overrideUntil;
     }
-  }
-
-  private optionalSwitch(enabled: boolean, id: string, name: string): Characteristic | undefined {
-    if (enabled) return switchCharacteristic(this.hap, this.accessory, id, name);
-    const existing = this.accessory.getServiceById(this.hap.Service.Switch, id);
-    if (existing) this.accessory.removeService(existing);
-    return undefined;
   }
 }

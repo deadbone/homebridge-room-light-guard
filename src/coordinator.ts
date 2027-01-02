@@ -18,6 +18,7 @@ export interface RoomSnapshot {
 
 interface Vacancy {
   readonly stableAt: number;
+  readonly evidenceDeadline: number;
   relatedPresenceSeen: boolean;
   authorized: boolean;
 }
@@ -43,6 +44,18 @@ export interface CoordinatorChange {
 interface InitialControls {
   enabled?: boolean;
   overrides?: ReadonlyMap<string, number>;
+}
+
+function absenceDelay(config: RoomConfig, since: number): number {
+  const night = config.night;
+  if (!night) return config.absenceDelayMs;
+  const local = new Date(since);
+  const minute = local.getHours() * 60 + local.getMinutes();
+  const duringNight =
+    night.start < night.end
+      ? minute >= night.start && minute < night.end
+      : minute >= night.start || minute < night.end;
+  return duringNight ? night.delayMs : config.absenceDelayMs;
 }
 
 function snapshot(room: RoomState): RoomSnapshot {
@@ -71,6 +84,8 @@ export class Coordinator {
   private publishedEnabled: boolean;
   private timer: { deadline: number; cancel: () => void } | undefined;
   private stopped = false;
+  private readonly awayModeEnabled: boolean;
+  private away = false;
 
   constructor(
     config: GuardConfig,
@@ -79,6 +94,7 @@ export class Coordinator {
     initial: InitialControls = {},
   ) {
     const now = clock.now();
+    this.awayModeEnabled = config.awayModeEnabled;
     this.enabled = this.publishedEnabled = initial.enabled ?? true;
     for (const room of config.rooms) {
       const saved = initial.overrides?.get(room.id);
@@ -116,6 +132,20 @@ export class Coordinator {
     return this.enabled;
   }
 
+  get running(): boolean {
+    return !this.stopped;
+  }
+
+  // A read can precede a delayed timer. Never grant a new permission from a read.
+  isPermitted(id: string): boolean {
+    const room = this.room(id);
+    return (
+      !this.stopped &&
+      room.permission &&
+      (room.inputExpiresAt === undefined || this.clock.now() < room.inputExpiresAt)
+    );
+  }
+
   getRoom(id: string): RoomSnapshot {
     return snapshot(this.room(id));
   }
@@ -133,6 +163,10 @@ export class Coordinator {
     } else {
       room.vacancy ??= {
         stableAt: now + room.config.debounceMs,
+        evidenceDeadline:
+          room.config.relatedPresenceWindowMs === 0
+            ? Infinity
+            : now + room.config.relatedPresenceWindowMs,
         relatedPresenceSeen: false,
         authorized: false,
       };
@@ -144,8 +178,13 @@ export class Coordinator {
     if (this.stopped) return;
     const room = this.room(id);
     if (!room.config.lightingFeedbackEnabled) return;
+    const now = this.clock.now();
+    this.expireInput(room, now);
+    if (room.config.protectRelighting && room.vacancy && room.lighting === 'off' && on) {
+      this.startHold(room, now);
+    }
     room.lighting = on ? 'on' : 'off';
-    this.reconcile(this.clock.now());
+    this.reconcile(now);
   }
 
   setOverride(id: string, active: boolean): void {
@@ -155,10 +194,22 @@ export class Coordinator {
     const now = this.clock.now();
     if (!active) {
       room.overrideUntil = undefined;
-    } else if (room.overrideUntil === undefined || room.overrideUntil <= now) {
-      room.overrideUntil = now + room.config.manualOverrideMs;
+    } else {
+      this.startHold(room, now);
     }
     this.reconcile(now);
+  }
+
+  private startHold(room: RoomState, now: number): void {
+    if (room.overrideUntil === undefined || room.overrideUntil <= now) {
+      room.overrideUntil = now + room.config.manualOverrideMs;
+    }
+  }
+
+  setAway(active: boolean): void {
+    if (this.stopped || !this.awayModeEnabled) return;
+    this.away = active;
+    this.reconcile(this.clock.now());
   }
 
   setCoordination(enabled: boolean): void {
@@ -214,18 +265,19 @@ export class Coordinator {
         schedule(vacancy.stableAt);
         vacancy.relatedPresenceSeen ||=
           room.config.strategy === 'independent' ||
-          room.config.relatedRoomIds.some((id) => {
-            const related = this.room(id);
-            return related.occupancy === 'occupied' && related.vacancy === undefined;
-          });
+          (now < vacancy.evidenceDeadline &&
+            room.config.relatedRoomIds.some((id) => {
+              const related = this.room(id);
+              return related.occupancy === 'occupied' && related.vacancy === undefined;
+            }));
       }
 
-      if (!vacancy || room.suspended || room.occupancy !== 'vacant') {
+      // Away is temporary and must never count as a linked sensor report.
+      if (!vacancy || room.suspended || (!vacancy.relatedPresenceSeen && !this.away)) {
         room.permission = false;
-      }
-      if (vacancy && !room.suspended && vacancy.relatedPresenceSeen && !vacancy.authorized) {
-        const readyAt =
-          Math.max(vacancy.stableAt, room.availableSince) + room.config.absenceDelayMs;
+      } else if (!vacancy.authorized) {
+        const since = Math.max(vacancy.stableAt, room.availableSince);
+        const readyAt = since + absenceDelay(room.config, since);
         if (now >= readyAt) {
           vacancy.authorized = room.permission = true;
         } else {

@@ -8,4 +8,5 @@ export const ServiceIds = {
   override: 'manual-override',
   lighting: 'lighting-feedback',
   coordination: 'global-coordination',
+  away: 'away-mode',
 } as const;

@@ -16,6 +16,12 @@
         "type": "boolean",
         "default": false
       },
+      "awayModeEnabled": {
+        "title": "Show the Away Mode switch",
+        "description": "Set ON when the last person leaves and OFF when the first person returns. Skips only the related room requirement. Starts OFF after restart.",
+        "type": "boolean",
+        "default": false
+      },
       "rooms": {
         "title": "Rooms",
         "type": "array",
@@ -48,8 +54,14 @@
               "type": "string",
               "default": "independent",
               "oneOf": [
-                { "title": "Local vacancy and delay", "enum": ["independent"] },
-                { "title": "Also require presence in a related room", "enum": ["related-presence"] }
+                {
+                  "title": "Local vacancy and delay",
+                  "enum": ["independent"]
+                },
+                {
+                  "title": "Also require presence in a related room",
+                  "enum": ["related-presence"]
+                }
               ]
             },
             "relatedRoomIds": {
@@ -66,12 +78,45 @@
                 }
               }
             },
-            "absenceDelaySeconds": {
-              "title": "Absence delay (seconds)",
-              "description": "Starts once the absence debounce has elapsed.",
+            "relatedPresenceWindowSeconds": {
+              "title": "Related presence window (seconds)",
+              "description": "For linked rooms only. Count presence from the first absence report until this window ends. Use 0 for no time limit.",
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483,
+              "default": 0
+            },
+            "absenceDelaySeconds": {
+              "title": "Absence delay (seconds)",
+              "description": "Delay after absence is confirmed. Used all day unless a night delay is enabled. 120 seconds = 2 minutes.",
+              "type": "integer",
+              "minimum": 0,
+              "default": 120
+            },
+            "nightDelayEnabled": {
+              "title": "Use a different delay at night",
+              "description": "Choose the delay when the countdown starts. The night period can cross midnight.",
+              "type": "boolean",
+              "default": false
+            },
+            "nightStart": {
+              "title": "Night starts at",
+              "description": "Use 24-hour time (HH:mm) in the Homebridge host time zone.",
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "default": "22:00"
+            },
+            "nightEnd": {
+              "title": "Night ends at",
+              "description": "Use 24-hour time (HH:mm) in the Homebridge host time zone.",
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "default": "07:00"
+            },
+            "nightAbsenceDelaySeconds": {
+              "title": "Night absence delay (seconds)",
+              "description": "Applies only when the night delay is enabled.",
+              "type": "integer",
+              "minimum": 0,
               "default": 120
             },
             "debounceSeconds": {
@@ -79,7 +124,6 @@
               "description": "Time an absence must remain stable. Presence cancels pending shutoff immediately.",
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483,
               "default": 2
             },
             "priority": {
@@ -99,20 +143,25 @@
               "title": "Manual override duration (seconds)",
               "type": "integer",
               "minimum": 1,
-              "maximum": 2147483,
-              "default": 900
+              "default": 900,
+              "description": "Also used for relighting protection when enabled. 900 seconds = 15 minutes."
             },
             "maxInputAgeSeconds": {
               "title": "Maximum occupancy input age (seconds)",
-              "description": "Use 0 for HomeKit sensors that send only changes. Enable only for a source that regularly reports its state. Must exceed the two absence delays combined.",
+              "description": "Leave at 0 for sensors that send only changes. For periodic reports, enter more than the longest enabled absence delay plus debounce.",
               "type": "integer",
               "minimum": 0,
-              "maximum": 2147483,
               "default": 0
             },
             "lightingFeedbackEnabled": {
               "title": "Show the Lighting Feedback switch",
-              "description": "Optional input for reporting lamp changes. It has no effect on permission.",
+              "description": "Use automations to report both ON and OFF. Informational unless relighting protection is enabled.",
+              "type": "boolean",
+              "default": false
+            },
+            "protectRelighting": {
+              "title": "Protect lights switched back on",
+              "description": "Enable Lighting Feedback and Manual Override first. An OFF to ON change during absence starts a manual override, even for an automated change.",
               "type": "boolean",
               "default": false
             }

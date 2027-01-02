@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-02 — Room timing and relighting
+
+- Enter all durations as whole seconds in Homebridge UI.
+- Optionally limit when a related room can confirm a departure and set a separate night delay per room.
+- Add an optional Away Mode switch for last-person departure and first-person arrival automations.
+- Optionally start a manual override on reported relighting during absence. All new options default to off.
+- Check occupancy expiry when reading permission and reject commands if the platform fails.
+
 ## 2026-12-29 — Waiting for presence
 
 - Mark the virtual occupancy sensor inactive without a fault until the first confirmed reading, including on upgrade. Keep automatic shutoff blocked during that wait.

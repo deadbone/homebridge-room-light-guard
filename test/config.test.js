@@ -14,11 +14,15 @@ test('applies documented defaults and accepts a Homebridge child bridge block', 
     rooms: [room],
   });
   assert.equal(config.debug, false);
+  assert.equal(config.awayModeEnabled, false);
   assert.deepEqual(config.rooms[0], {
     ...room,
     priority: 0,
     strategy: 'independent',
     relatedRoomIds: [],
+    relatedPresenceWindowMs: 0,
+    night: undefined,
+    protectRelighting: false,
     absenceDelayMs: 120_000,
     debounceMs: 2000,
     manualOverrideEnabled: true,
@@ -46,6 +50,14 @@ test('the UI schema and the four-room sample use the registered platform and run
   );
 
   const controls = schema.schema.properties.rooms.items.properties;
+  assert.equal(schema.schema.properties.awayModeEnabled.default, false);
+  const durations = Object.keys(controls).filter((key) => key.endsWith('Seconds'));
+  assert.equal(durations.length, 6);
+  for (const key of durations) {
+    assert.equal(controls[key].type, 'integer', key);
+    assert.equal(controls[key].maximum, undefined, key);
+    assert.throws(() => parseConfig({ rooms: [{ ...room, [key]: 2147484 }] }), /2147483/);
+  }
   const defaults = Object.fromEntries(
     Object.entries(controls)
       .filter(([, control]) => 'default' in control)
@@ -77,6 +89,38 @@ test('room IDs use lowercase letters while accessory names can use capitals', ()
 });
 
 const invalid = [
+  [{ awayModeEnabled: 1 }, /awayModeEnabled.*boolean/],
+  [{ rooms: [{ ...room, relatedPresenceWindowSeconds: -1 }] }, /relatedPresenceWindowSeconds/],
+  [{ rooms: [{ ...room, nightStart: '24:00' }] }, /nightStart/],
+  [{ rooms: [{ ...room, nightEnd: '7:60' }] }, /nightEnd/],
+  [{ rooms: [{ ...room, nightDelayEnabled: true, nightEnd: '22:00' }] }, /must differ/],
+  [
+    {
+      rooms: [
+        {
+          ...room,
+          nightDelayEnabled: true,
+          nightAbsenceDelaySeconds: 180,
+          maxInputAgeSeconds: 182,
+        },
+      ],
+    },
+    /must exceed/,
+  ],
+  [{ rooms: [{ ...room, protectRelighting: true }] }, /protectRelighting/],
+  [
+    {
+      rooms: [
+        {
+          ...room,
+          protectRelighting: true,
+          lightingFeedbackEnabled: true,
+          manualOverrideEnabled: false,
+        },
+      ],
+    },
+    /protectRelighting/,
+  ],
   [{ debug: 'true' }, /debug.*boolean/],
   [{ rooms: null }, /rooms.*array/],
   [{ rooms: [null] }, /rooms\[0\].*object/],

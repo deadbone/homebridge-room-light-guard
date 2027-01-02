@@ -10,7 +10,13 @@ const homebridgeEntry = pathToFileURL(createRequire(import.meta.url).resolve('ho
 const { HomebridgeAPI } = await import(new URL('./api.js', homebridgeEntry).href);
 const defaultRoom = { id: 'kitchen', name: 'Kitchen', absenceDelaySeconds: 3, debounceSeconds: 1 };
 
-function bridge({ rooms = [defaultRoom], cache = [], clock = new FakeClock(), hap = true } = {}) {
+function bridge({
+  rooms = [defaultRoom],
+  cache = [],
+  clock = new FakeClock(),
+  hap = true,
+  awayModeEnabled = false,
+} = {}) {
   const logs = [];
   const log = (message) => logs.push(message);
   log.info = log.warn = log.error = log;
@@ -24,7 +30,7 @@ function bridge({ rooms = [defaultRoom], cache = [], clock = new FakeClock(), ha
   api.on('registerPlatform', (alias, Platform, plugin) => {
     assert.equal(alias, PLATFORM_NAME);
     assert.equal(plugin, PLUGIN_NAME);
-    platform = new Platform(log, { platform: PLATFORM_NAME, rooms }, api, clock);
+    platform = new Platform(log, { platform: PLATFORM_NAME, rooms, awayModeEnabled }, api, clock);
   });
   api.on('registerPlatformAccessories', (accessories) => registered.push(...accessories));
   api.on('unregisterPlatformAccessories', (accessories) => removed.push(...accessories));
@@ -388,8 +394,103 @@ test('logs a timed publication failure and blocks further shutoff permissions', 
   assert.equal(await kitchen.handleGetRequest(), false);
   assert.equal(await office.handleGetRequest(), false);
   assert.equal(clock.timers.size, 0);
-  await control('Office', ServiceIds.input).handleSetRequest(true);
-  await control('Office', ServiceIds.input).handleSetRequest(false);
+  for (const switchControl of [
+    control('Office', ServiceIds.input),
+    control('Office', ServiceIds.override),
+    control('Global Coordination', ServiceIds.coordination),
+  ]) {
+    await assert.rejects(
+      switchControl.handleSetRequest(true, {}),
+      (code) => code === api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE,
+    );
+  }
   clock.advance(4000);
   assert.equal(await office.handleGetRequest(), false);
+});
+
+test('permission reads reject stale absence before a delayed timeout callback', async () => {
+  const { clock, control } = bridge({ rooms: [{ ...defaultRoom, maxInputAgeSeconds: 5 }] });
+  const permission = control('Kitchen', ServiceIds.permission);
+  await control('Kitchen', ServiceIds.input).handleSetRequest(false, {});
+  clock.advance(4000);
+  assert.equal(await permission.handleGetRequest({}), true);
+  clock.elapseWithoutCallbacks(1000);
+  assert.equal(await permission.handleGetRequest({}), false);
+  clock.advance(0);
+  assert.equal(await permission.handleGetRequest({}), false);
+});
+
+test('Away Mode reuses the global accessory, starts OFF and can be removed', async () => {
+  const rooms = [
+    { ...defaultRoom, strategy: 'related-presence', relatedRoomIds: ['office'] },
+    { id: 'office', name: 'Office' },
+  ];
+  const first = bridge({ rooms, awayModeEnabled: true });
+  const global = 'Global Coordination';
+  const away = first.control(global, ServiceIds.away);
+  const permission = first.control('Kitchen', ServiceIds.permission);
+  assert.equal(first.registered.length, 3);
+  assert.equal(await away.handleGetRequest(), false);
+  await first.control('Kitchen', ServiceIds.input).handleSetRequest(false, {});
+  first.clock.advance(5000);
+  assert.equal(await permission.handleGetRequest(), false);
+  await away.handleSetRequest(true, {});
+  assert.equal(await permission.handleGetRequest(), true);
+  const cache = first.save();
+  const restored = bridge({ rooms, cache, awayModeEnabled: true });
+  assert.equal(await restored.control(global, ServiceIds.away).handleGetRequest(), false);
+  assert.equal(restored.accessory(global).UUID, first.accessory(global).UUID);
+  const disabled = bridge({ rooms, cache });
+  assert.equal(disabled.control(global, ServiceIds.away), undefined);
+  assert.equal(disabled.accessory(global).UUID, first.accessory(global).UUID);
+});
+
+test('relighting uses the visible manual override and restores its deadline on restart', async () => {
+  const rooms = [{ ...defaultRoom, lightingFeedbackEnabled: true, protectRelighting: true }];
+  const b = bridge({ rooms });
+  const report = b.control('Kitchen', ServiceIds.lighting);
+  await b.control('Kitchen', ServiceIds.input).handleSetRequest(false, {});
+  await report.handleSetRequest(false, {});
+  b.clock.advance(2000);
+  await report.handleSetRequest(true, {});
+  assert.equal(await b.control('Kitchen', ServiceIds.override).handleGetRequest(), true);
+  assert.equal(b.accessory('Kitchen').context.overrideUntil, 902000);
+  const next = bridge({ rooms, cache: b.save(), clock: b.clock });
+  const hold = next.control('Kitchen', ServiceIds.override);
+  assert.equal(await hold.handleGetRequest(), true);
+  await hold.handleSetRequest(false, {});
+  assert.equal(next.accessory('Kitchen').context.overrideUntil, undefined);
+});
+
+test('a write that causes a publication failure also fails, including subsequent cached controls', async () => {
+  const b = bridge({
+    awayModeEnabled: true,
+    rooms: [{ ...defaultRoom, lightingFeedbackEnabled: true }],
+  });
+  const failure = (code) => code === b.HAPStatus.SERVICE_COMMUNICATION_FAILURE;
+  const override = b.control('Kitchen', ServiceIds.override);
+  await b.control('Kitchen', ServiceIds.input).handleSetRequest(false, {});
+  b.clock.advance(4000);
+  b.control('Kitchen', ServiceIds.permission).on('change', ({ oldValue, newValue }) => {
+    if (oldValue && !newValue) throw new Error('test failure');
+  });
+  await assert.rejects(override.handleSetRequest(true, {}), failure);
+  assert.equal(override.value, false);
+  await assert.rejects(
+    b.control('Kitchen', ServiceIds.lighting).handleSetRequest(true, {}),
+    failure,
+  );
+  await assert.rejects(
+    b.control('Global Coordination', ServiceIds.away).handleSetRequest(true, {}),
+    failure,
+  );
+  const invalid = bridge({ rooms: [defaultRoom, defaultRoom], cache: b.save() });
+  await assert.rejects(
+    invalid.control('Kitchen', ServiceIds.override).handleSetRequest(true, {}),
+    failure,
+  );
+  await assert.rejects(
+    invalid.control('Global Coordination', ServiceIds.coordination).handleSetRequest(false, {}),
+    failure,
+  );
 });

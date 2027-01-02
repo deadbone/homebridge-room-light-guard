@@ -9,9 +9,11 @@ import { ConfigError, parseConfig } from './config.js';
 import { Coordinator } from './coordinator.js';
 import type { Clock, CoordinatorChange } from './coordinator.js';
 import {
+  bindControl,
   describeAccessory,
   type InactiveReason,
-  resetCachedRoom,
+  optionalSwitch,
+  resetCachedAccessory,
   RoomAccessory,
   switchCharacteristic,
 } from './homekit-services.js';
@@ -117,9 +119,22 @@ export class RoomLightGuardPlatform implements DynamicPlatformPlugin {
       globalName,
     );
     this.global = globalAccessory;
-    globalControl
-      .updateValue(coordinator.coordinationEnabled)
-      .onSet((value) => coordinator.setCoordination(value === true));
+    globalControl.updateValue(coordinator.coordinationEnabled);
+    bindControl(hap, globalControl, coordinator, (on) => coordinator.setCoordination(on));
+    const away = optionalSwitch(
+      hap,
+      globalAccessory,
+      config.awayModeEnabled,
+      ServiceIds.away,
+      'Away Mode',
+    );
+    if (away) {
+      away.updateValue(false);
+      bindControl(hap, away, coordinator, (on) => {
+        coordinator.setAway(on);
+        if (coordinator.running) this.log.info(`Away mode ${on ? 'enabled' : 'disabled'}.`);
+      });
+    }
     for (const { room, accessory } of entries) {
       this.rooms.set(room.id, new RoomAccessory(hap, accessory, room, coordinator));
     }
@@ -142,13 +157,14 @@ export class RoomLightGuardPlatform implements DynamicPlatformPlugin {
     this.coordinator?.stop();
     this.log.error(message);
     const accessories = new Set(this.cached.values());
+    if (this.global) accessories.add(this.global);
     for (const room of this.rooms.values()) accessories.add(room.accessory);
     for (const accessory of accessories) this.resetAccessory(accessory, 'fault');
   }
 
   private resetAccessory(accessory: PlatformAccessory, reason: InactiveReason): void {
     try {
-      resetCachedRoom(this.api.hap, accessory, reason);
+      resetCachedAccessory(this.api.hap, accessory, reason);
     } catch (error) {
       this.log.error(`Unable to reset ${accessory.displayName} (${errorMessage(error)}).`);
     }

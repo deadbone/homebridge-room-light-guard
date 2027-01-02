@@ -5,35 +5,45 @@ export interface RoomConfig {
   readonly name: string;
   readonly strategy: Strategy;
   readonly relatedRoomIds: readonly string[];
+  readonly relatedPresenceWindowMs: number;
   readonly priority: number;
   readonly absenceDelayMs: number;
+  readonly night: { start: number; end: number; delayMs: number } | undefined;
   readonly debounceMs: number;
   readonly manualOverrideEnabled: boolean;
   readonly manualOverrideMs: number;
   readonly maxInputAgeMs: number;
   readonly lightingFeedbackEnabled: boolean;
+  readonly protectRelighting: boolean;
 }
 
 export interface GuardConfig {
   readonly debug: boolean;
+  readonly awayModeEnabled: boolean;
   readonly rooms: readonly RoomConfig[];
 }
 
 const ROOM_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_SECONDS = Math.floor(2_147_483_647 / 1000);
-const PLATFORM_KEYS = ['platform', 'name', '_bridge', 'debug', 'rooms'];
+const PLATFORM_KEYS = ['platform', 'name', '_bridge', 'debug', 'awayModeEnabled', 'rooms'];
 const ROOM_KEYS = [
   'id',
   'name',
   'strategy',
   'relatedRoomIds',
+  'relatedPresenceWindowSeconds',
   'priority',
   'absenceDelaySeconds',
+  'nightDelayEnabled',
+  'nightStart',
+  'nightEnd',
+  'nightAbsenceDelaySeconds',
   'debounceSeconds',
   'manualOverrideEnabled',
   'manualOverrideSeconds',
   'maxInputAgeSeconds',
   'lightingFeedbackEnabled',
+  'protectRelighting',
 ];
 
 export class ConfigError extends Error {
@@ -79,6 +89,14 @@ function readId(value: unknown, path: string): string {
   return value;
 }
 
+function timeOfDay(value: unknown, fallback: string, path: string): number {
+  const time = value === undefined ? fallback : value;
+  if (typeof time !== 'string' || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) {
+    throw new ConfigError(path, 'expected a 24-hour time such as 22:00');
+  }
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
 function readRoom(value: unknown, index: number): RoomConfig {
   const path = `rooms[${index}]`;
   const room = readObject(value, path, ROOM_KEYS);
@@ -113,12 +131,39 @@ function readRoom(value: unknown, index: number): RoomConfig {
   const seconds = (key: string, fallback: number, min = 0) =>
     readInteger(room[key], fallback, min, MAX_SECONDS, `${path}.${key}`);
   const absenceDelaySeconds = seconds('absenceDelaySeconds', 120);
+  const nightEnabled = readBoolean(room.nightDelayEnabled, false, `${path}.nightDelayEnabled`);
+  const start = timeOfDay(room.nightStart, '22:00', `${path}.nightStart`);
+  const end = timeOfDay(room.nightEnd, '07:00', `${path}.nightEnd`);
+  const nightSeconds = seconds('nightAbsenceDelaySeconds', 120);
+  if (nightEnabled && start === end) {
+    throw new ConfigError(`${path}.nightEnd`, 'must differ from nightStart');
+  }
+  const longestDelay = nightEnabled
+    ? Math.max(absenceDelaySeconds, nightSeconds)
+    : absenceDelaySeconds;
   const debounceSeconds = seconds('debounceSeconds', 2);
   const maxInputAgeSeconds = seconds('maxInputAgeSeconds', 0);
-  if (maxInputAgeSeconds > 0 && maxInputAgeSeconds <= absenceDelaySeconds + debounceSeconds) {
+  if (maxInputAgeSeconds > 0 && maxInputAgeSeconds <= longestDelay + debounceSeconds) {
     throw new ConfigError(
       `${path}.maxInputAgeSeconds`,
-      'must exceed the absence and debounce delays combined',
+      'must exceed the longest enabled absence delay plus debounce',
+    );
+  }
+  const manualOverrideEnabled = readBoolean(
+    room.manualOverrideEnabled,
+    true,
+    `${path}.manualOverrideEnabled`,
+  );
+  const lightingFeedbackEnabled = readBoolean(
+    room.lightingFeedbackEnabled,
+    false,
+    `${path}.lightingFeedbackEnabled`,
+  );
+  const protectRelighting = readBoolean(room.protectRelighting, false, `${path}.protectRelighting`);
+  if (protectRelighting && (!lightingFeedbackEnabled || !manualOverrideEnabled)) {
+    throw new ConfigError(
+      `${path}.protectRelighting`,
+      'enable Lighting Feedback and Manual Override first',
     );
   }
 
@@ -127,21 +172,16 @@ function readRoom(value: unknown, index: number): RoomConfig {
     name: room.name.trim(),
     strategy,
     relatedRoomIds,
+    relatedPresenceWindowMs: seconds('relatedPresenceWindowSeconds', 0) * 1000,
     priority: readInteger(room.priority, 0, -2_147_483_648, 2_147_483_647, `${path}.priority`),
     absenceDelayMs: absenceDelaySeconds * 1000,
+    night: nightEnabled ? { start, end, delayMs: nightSeconds * 1000 } : undefined,
     debounceMs: debounceSeconds * 1000,
-    manualOverrideEnabled: readBoolean(
-      room.manualOverrideEnabled,
-      true,
-      `${path}.manualOverrideEnabled`,
-    ),
+    manualOverrideEnabled,
     manualOverrideMs: seconds('manualOverrideSeconds', 900, 1) * 1000,
     maxInputAgeMs: maxInputAgeSeconds * 1000,
-    lightingFeedbackEnabled: readBoolean(
-      room.lightingFeedbackEnabled,
-      false,
-      `${path}.lightingFeedbackEnabled`,
-    ),
+    lightingFeedbackEnabled,
+    protectRelighting,
   };
 }
 
@@ -163,5 +203,9 @@ export function parseConfig(value: unknown): GuardConfig {
         throw new ConfigError(`rooms[${index}].relatedRoomIds`, `unknown room ID ${id}`);
     }
   });
-  return { debug: readBoolean(config.debug, false, 'debug'), rooms };
+  return {
+    debug: readBoolean(config.debug, false, 'debug'),
+    awayModeEnabled: readBoolean(config.awayModeEnabled, false, 'awayModeEnabled'),
+    rooms,
+  };
 }
